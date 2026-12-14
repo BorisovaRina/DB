@@ -1,9 +1,5 @@
 # Самостоятельная работа №5
 
-**Тема:** Методы описания схем баз данных в современных СУБД. Структуры данных СУБД
-
-**Вариант №2:** Перевод характеристик товаров из типа `JSON` в `JSONB` и создание GIN-индекса
-
 ---
 
 ## 1. Формулировка проблемной ситуации
@@ -43,39 +39,55 @@ CREATE TABLE products (
 
 ---
 
-## 3. Исправленный SQL DDL (PostgreSQL)
+## 3. Исправленный SQL
 
 Полный скрипт сохранён в файле [`variant_02_jsonb_gin.sql`](./variant_02_jsonb_gin.sql).
 
 ```sql
--- 1. Перевод столбца существующей таблицы из JSON в JSONB
-ALTER TABLE products
-    ALTER COLUMN attributes TYPE JSONB USING attributes::jsonb;
+IF DB_ID(N'SelfWork5Practice') IS NULL
+BEGIN
+    CREATE DATABASE SelfWork5Practice;
+END;
+GO
 
--- (Или создание новой таблицы сразу с оптимальной структурой)
-CREATE TABLE IF NOT EXISTS products (
-    product_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    sku VARCHAR(40) NOT NULL UNIQUE,
-    product_name VARCHAR(150) NOT NULL,
-    price NUMERIC(12, 2) NOT NULL CHECK (price >= 0),
-    attributes JSONB NOT NULL DEFAULT '{}'::jsonb
+USE SelfWork5Practice;
+GO
+
+-- Пересоздаём таблицу при повторном запуске
+DROP TABLE IF EXISTS dbo.products;
+GO
+
+CREATE TABLE dbo.products (
+    product_id INT IDENTITY(1,1) CONSTRAINT PK_products PRIMARY KEY,
+    sku NVARCHAR(40) NOT NULL CONSTRAINT UQ_products_sku UNIQUE,
+    product_name NVARCHAR(150) NOT NULL,
+    price DECIMAL(12,2) NOT NULL CONSTRAINT CHK_products_price CHECK (price >= 0),
+    attributes NVARCHAR(MAX) NOT NULL
+        CONSTRAINT CHK_products_attributes_json CHECK (ISJSON(attributes) = 1),
+    -- Вычисляемый столбец из JSON для возможности индексирования в MS SQL Server
+    ram_gb AS CAST(JSON_VALUE(attributes, '$.ram_gb') AS INT) PERSISTED
 );
+GO
 
--- 2. Создание GIN-индекса по полю JSONB
--- Класс операторов jsonb_path_ops уменьшает размер индекса и ускоряет оператор вхождения @>
-CREATE INDEX idx_products_attributes_gin
-    ON products USING GIN (attributes jsonb_path_ops);
+-- Индекс по извлечённому JSON-атрибуту (аналог ускорения поиска в MS SQL)
+CREATE NONCLUSTERED INDEX IX_products_ram_gb
+ON dbo.products (ram_gb)
+INCLUDE (sku, product_name, price);
+GO
 
--- 3. Заполнение тестовыми данными
-INSERT INTO products (sku, product_name, price, attributes)
+-- Тестовые записи
+INSERT INTO dbo.products (sku, product_name, price, attributes)
 VALUES
-    ('SM-001', 'Смартфон Galaxy X', 59990.00, '{"brand": "Samsung", "ram_gb": 8, "color": "black"}'),
-    ('NB-002', 'Ноутбук ProBook 15', 84990.00, '{"brand": "HP", "ram_gb": 16, "ssd_gb": 512}');
+    (N'SM-001', N'Смартфон Galaxy X', 59990.00, N'{"brand": "Samsung", "ram_gb": 8, "color": "black"}'),
+    (N'NB-002', N'Ноутбук ProBook 15', 84990.00, N'{"brand": "HP", "ram_gb": 16, "ssd_gb": 512}'),
+    (N'MN-003', N'Монитор UltraWide 34', 42500.00, N'{"brand": "LG", "diagonal_inch": 34, "refresh_hz": 144}');
+GO
 
--- 4. Пример индексированного поиска по ключу и значению (использует Bitmap Index Scan по GIN)
-SELECT product_id, sku, product_name, price
-FROM products
-WHERE attributes @> '{"ram_gb": 16}';
+-- Поиск товаров с 16 ГБ ОЗУ с использованием индекса
+SELECT product_id, sku, product_name, price, attributes
+FROM dbo.products
+WHERE ram_gb = 16;
+GO
 ```
 
 ---
